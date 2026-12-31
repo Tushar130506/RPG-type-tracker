@@ -1,118 +1,64 @@
+from collections import Counter
 from typing import Dict, List
-from datetime import date
-
-from core import state
 
 
 class XPEngine:
 
-    # Difficulty multipliers
-    difficulty_multiplier = {
+    DIFFICULTY_MULTIPLIER = {
         "easy": 0.8,
         "normal": 1.0,
         "hard": 1.3,
-        "very_hard": 1.6
+        "very_hard": 1.6,
     }
 
-    # Base effort scoring (default placeholder)
-    def get_effort_score(self, event):
-        """
-        v1: Dummy effort score.
-        Strength tasks → 3
-        Intelligence tasks → 3
-        Lifestyle tasks → 2
-        Everything else → 1
-        """
+    EFFORT = {
+        "strength": 3,
+        "intelligence": 3,
+        "lifestyle": 2,
+        "mental_health": 2,
+        "financial_health": 2,
+    }
 
-        if event["type"] != "task_event":
-            return 1
+    def get_difficulty(self, event: Dict) -> str:
+        """Quests carry their own difficulty. Logged actions are judged by how
+        long they took, when the log says so."""
+        if event.get("difficulty"):
+            return event["difficulty"]
 
-        cat = event.get("category", "")
-        if cat in ["strength", "intelligence"]:
-            return 3
-        if cat == "lifestyle":
-            return 2
+        minutes = event.get("minutes")
+        if minutes is not None:
+            if minutes < 20:
+                return "easy"
+            if minutes < 90:
+                return "normal"
+            if minutes < 180:
+                return "hard"
+            return "very_hard"
 
-        return 1
+        return "easy" if event["category"] == "lifestyle" else "normal"
 
-    def get_difficulty(self, event):
+    @staticmethod
+    def decay(times_already_done: int) -> float:
+        """Each further action for the same stat on the same day is worth 15%
+        less, down to 40%."""
+        return max(0.4, 1 - times_already_done * 0.15)
 
-        """
-        v1: difficulty classification.
-        Later replaced by Task Classification Agent.
-        """
-
-        if event["type"] != "task_event":
-            return "easy"
-
-        cat = event.get("category", "")
-        if cat in ["strength", "intelligence"]:
-            return "normal"
-        if cat == "lifestyle":
-            return "easy"
-
-        return "easy"
-
-  
-    # BASE XP FORMULA
-
-
-    def base_xp(self, effort, difficulty, consistency):
-        mult = self.difficulty_multiplier[difficulty]
-        return effort * mult * consistency
-
-   
-    # DIMINISHING RETURNS (Anti-spam)
-
-
-    def decay_xp(self, base_xp, repetition_count):
-        decay = max(0.4, 1 - (repetition_count * 0.15))
-        return base_xp * decay
-
-   
-    # MAIN XP CALCULATION
-
-
-    def calculate_xp(self, events: List[Dict], streaks, repetition_count_map):
-        """
-        events: list of matched events from event_matching
-        streaks: dict of streak stats for each category
-        repetition_count_map: dict counting events in same category for the day
-        """
-
-        xp_events = []
-
+    def calculate_xp(self, events: List[Dict], multipliers: Dict[str, float]) -> List[Dict]:
+        """Returns the events, each with its XP and how it was reached."""
+        done = Counter()
+        scored = []
         for event in events:
-
-            # ignore non-task events
             if event["type"] != "task_event":
+                scored.append({**event, "xp": 0})
                 continue
-
-            category = event["category"]
-
-            effort = self.get_effort_score(event)
+            stat = event["category"]
             difficulty = self.get_difficulty(event)
-
-            # consistency multiplier based on streaks
-            consistency = streaks.get(category, 1.0)
-
-
-            # get repetition count for this task category
-            rep = repetition_count_map.get(category, 0)
-
-            # compute base XP
-            bxp = self.base_xp(effort, difficulty, consistency)
-
-            # apply diminishing returns
-            fxp = self.decay_xp(bxp, rep)
-
-            # record event
-            xp_events.append({
-                "category": category,
-                "effort": effort,
-                "difficulty": difficulty,
-                "base_xp": round(bxp, 2),
-                "final_xp": round(fxp, 2)
-            })
-
-        return xp_events
+            xp = (
+                self.EFFORT[stat]
+                * self.DIFFICULTY_MULTIPLIER[difficulty]
+                * multipliers.get(stat, 1.0)
+                * self.decay(done[stat])
+            )
+            done[stat] += 1
+            scored.append({**event, "difficulty": difficulty, "xp": round(xp, 2)})
+        return scored
