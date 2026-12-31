@@ -23,7 +23,8 @@ It opens at http://localhost:8000. Use `--port 9000` if that port is taken.
 - **Log**: write "went to the gym, studied for 2 hours, didn't cook". As you type
   you see how each part is read. Things you skipped or only plan to do earn nothing.
 - **Quests**: plan tasks for today or any day ahead, tick them off, or copy the
-  last set. Writing about a quest you completed doesn't pay twice.
+  last set. They can repeat every day or on chosen weekdays; a repeat you miss
+  counts as unfinished in reports. Writing about a quest you completed doesn't pay twice.
 - **World map**: the ground is your last 12 weeks. Taller ground is more XP, a flag
   means every quest was done. Click a day to open it.
 - **Reports**: weekly and monthly, with comparisons, patterns and adjustments.
@@ -84,7 +85,6 @@ inflated XP, no judgment, no spam rewards.
 
 - Mood trends and spending totals
 - Smarter reading of logs with a local language model
-- Repeating quests
 
 Fonts: Pixelify Sans, Silkscreen and Press Start 2P, under the SIL Open Font License
 (see `app/static/fonts`).

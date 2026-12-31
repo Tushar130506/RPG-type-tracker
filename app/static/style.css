@@ -161,6 +161,18 @@ main {
 #quest-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 #quest-form .wide { grid-column: 1 / -1; }
 
+.days { border: 0; padding: 0; min-width: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.days legend { color: var(--ink-soft); font-size: 1rem; padding: 0 0 6px; }
+.days label { position: relative; }
+.days input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.days span { display: grid; place-items: center; min-height: 44px; border: 3px solid var(--ink); background: #fff; color: var(--ink); }
+.days input:checked + span { background: var(--gold); font-weight: 700; }
+.days input:focus-visible + span { outline: 4px solid var(--gold); outline-offset: 3px; }
+#repeats { margin: 14px 0 0; }
+#repeats .quests { margin: 0; }
+#repeats li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#repeats button { padding: 0 8px; text-decoration: underline; text-underline-offset: 4px; }
+
 .events { margin: 12px 0; }
 .events li { display: flex; gap: 10px; align-items: baseline; padding: 3px 0; font-size: 1rem; }
 .events li::before { content: ""; width: 12px; height: 12px; flex: none; background: var(--c, var(--window-dim)); }

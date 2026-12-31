@@ -9,6 +9,8 @@ const STATS = {
 };
 const DIFFICULTY = { easy: "Easy", normal: "Normal", hard: "Hard", very_hard: "Very hard" };
 
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
 const $ = (id) => document.getElementById(id);
 const logText = $("log-text");
 const journalText = $("journal-text");
@@ -77,6 +79,7 @@ const longDate = (iso) => format(iso, { weekday: "long", day: "numeric", month: 
 const shortDate = (iso) => format(iso, { day: "numeric", month: "short" });
 const num = (n) => String(Math.round(n * 10) / 10);
 const signed = (n) => (n > 0 ? `+${num(n)}` : num(n));
+const weekday = (iso) => (parseDate(iso).getDay() + 6) % 7;  // Monday is 0
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // --- Loading and saving --------------------------------------------------
@@ -256,7 +259,7 @@ function renderDay() {
     return el("li", {},
       el("label", {}, box, el("span", {},
         el("span", { className: q.completed ? "done" : "" }, q.title),
-        el("small", {}, `${STATS[q.stat]}, ${DIFFICULTY[q.difficulty].toLowerCase()}${earned ? `, +${num(earned.xp)} XP` : ""}`))),
+        el("small", {}, `${STATS[q.stat]}, ${DIFFICULTY[q.difficulty].toLowerCase()}${q.repeat_id ? ", repeats" : ""}${earned ? `, +${num(earned.xp)} XP` : ""}`))),
       el("button", {
         type: "button", ariaLabel: `Remove ${q.title}`, title: "Remove",
         onclick: run(async () => show(await api("DELETE", `/quests/${q.id}`))),
@@ -265,9 +268,23 @@ function renderDay() {
   if (!view.quests.length) {
     $("quests").append(el("li", { className: "hint" }, "No quests for this day. Plan one below."));
   }
+  renderRepeats();
   $("copy-quests").disabled = !view.can_copy_quests;
   renderEvents(view.events.filter((e) => !("quest_id" in e)), true);
   renderSaveState();
+}
+
+function renderRepeats() {
+  const { repeats } = view;
+  $("repeats").hidden = !repeats.length;
+  $("repeats").firstElementChild.textContent = plural(repeats.length, "repeating quest");
+  $("repeat-list").replaceChildren(...repeats.map((r) => el("li", {},
+    el("span", {}, r.title, el("small", {}, r.weekdays.length === 7
+      ? "Every day" : r.weekdays.map((d) => WEEKDAYS[d]).join(", "))),
+    el("button", {
+      type: "button", ariaLabel: `Stop repeating ${r.title}`,
+      onclick: run(async () => show(await api("DELETE", `/repeats/${r.id}?day=${view.date}`))),
+    }, "Stop"))));
 }
 
 const EVENT_NOTE = {
@@ -318,10 +335,28 @@ $("log-form").addEventListener("keydown", (e) => {
 addEventListener("beforeunload", (e) => { if (isDirty()) e.preventDefault(); });
 
 $("quest-stat").append(...Object.entries(STATS).map(([value, label]) => el("option", { value }, label)));
+$("quest-days").append(...WEEKDAYS.map((name, value) =>
+  el("label", {}, el("input", { type: "checkbox", value }), el("span", {}, name))));
+const dayBoxes = [...$("quest-days").querySelectorAll("input")];
+$("quest-repeat").onchange = () => {
+  const choosing = $("quest-repeat").value === "days";
+  $("quest-days").hidden = !choosing;
+  if (choosing) dayBoxes.forEach((box, i) => { box.checked = i === weekday(view.date); });
+};
+
 $("quest-form").addEventListener("submit", run(async () => {
   const form = $("quest-form");
   const data = Object.fromEntries(new FormData(form));
-  show(await api("POST", "/quests", { ...data, log_date: view.date }));
+  const choice = $("quest-repeat").value;
+  const repeat_on = choice === "daily" ? [0, 1, 2, 3, 4, 5, 6]
+    : choice === "days" ? dayBoxes.filter((b) => b.checked).map((b) => Number(b.value)) : [];
+  if (choice === "days" && !repeat_on.length) throw new Error("Choose at least one day to repeat on.");
+  show(await api("POST", "/quests", { ...data, repeat_on, log_date: view.date }));
+  if (repeat_on.length && !repeat_on.includes(weekday(view.date))) {
+    toast("Repeating quest added", `First due ${WEEKDAYS[repeat_on.find((d) => d > weekday(view.date)) ?? repeat_on[0]]}.`);
+  }
+  $("quest-repeat").value = "never";
+  $("quest-days").hidden = true;
   form.elements.title.value = "";
   form.elements.title.focus();
 }));

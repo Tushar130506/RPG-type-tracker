@@ -1,10 +1,11 @@
 from datetime import date, timedelta
 from pathlib import Path
+from threading import Lock
 from typing import Annotated, Literal, Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from core.event_matching import EventMatcher
@@ -14,7 +15,7 @@ from core.progression import achievements, level_for
 from core.reports import build_report
 from core.segmentation import SegmentationAgent
 from db.database import make_session_factory
-from db.schema import DailyLogTable, QuestTable
+from db.schema import DailyLogTable, QuestTable, RepeatTable
 
 STATIC = Path(__file__).parent / "static"
 MAP_DAYS = 84
@@ -33,6 +34,8 @@ class QuestIn(BaseModel):
     title: Title
     stat: Stat
     difficulty: Difficulty = "normal"
+    # Weekdays to repeat on, Monday is 0. Empty means just this once.
+    repeat_on: set[Annotated[int, Field(ge=0, le=6)]] = set()
 
 
 class QuestPatch(BaseModel):
@@ -47,6 +50,7 @@ def _quest(row: QuestTable) -> Quest:
     return Quest(
         id=row.id, log_date=row.log_date, title=row.title, stat=row.stat,
         difficulty=row.difficulty, completed=row.completed,
+        repeat_id=row.repeat_id,
     )
 
 
@@ -56,7 +60,25 @@ def create_app(db_path=None, today=date.today) -> FastAPI:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
     Session = make_session_factory(db_path)
 
+    handing_out = Lock()
+
+    def hand_out_repeats(session):
+        """Give every due day up to tomorrow its own copy of each repeating
+        quest. Each day is handled once, so a removed copy stays removed."""
+        until = today() + timedelta(days=1)
+        with handing_out:
+            for r in session.query(RepeatTable).filter(RepeatTable.next_date <= until).all():
+                while r.next_date <= until:
+                    if str(r.next_date.weekday()) in r.weekdays:
+                        session.add(QuestTable(
+                            log_date=r.next_date, title=r.title, stat=r.stat,
+                            difficulty=r.difficulty, completed=False, repeat_id=r.id,
+                        ))
+                    r.next_date += timedelta(days=1)
+            session.commit()
+
     def load(session):
+        hand_out_repeats(session)
         logs = [
             DailyLog(log_date=r.log_date, raw_text=r.raw_text, journaled_text=r.journaled_text)
             for r in session.query(DailyLogTable)
@@ -96,7 +118,11 @@ def create_app(db_path=None, today=date.today) -> FastAPI:
                 "journaled_text": (log.journaled_text or "") if log else "",
             },
             "quests": [q for q in quests if q.log_date == day],
-            "can_copy_quests": any(q.log_date < day for q in quests),
+            "can_copy_quests": any(q.log_date < day and q.repeat_id is None for q in quests),
+            "repeats": [
+                {"id": r.id, "title": r.title, "weekdays": [int(d) for d in r.weekdays]}
+                for r in session.query(RepeatTable).order_by(RepeatTable.id)
+            ],
             "events": shown.events if shown else [],
             "xp": shown.xp if shown else {s: 0 for s in STATS},
             "map": [
@@ -158,7 +184,13 @@ def create_app(db_path=None, today=date.today) -> FastAPI:
     @app.post("/api/quests", status_code=201)
     def add_quest(body: QuestIn):
         with Session() as session:
-            session.add(QuestTable(**body.model_dump(), completed=False))
+            quest = body.model_dump(exclude={"repeat_on"})
+            if body.repeat_on:
+                start = quest.pop("log_date")
+                weekdays = "".join(str(d) for d in sorted(body.repeat_on))
+                session.add(RepeatTable(**quest, weekdays=weekdays, next_date=start))
+            else:
+                session.add(QuestTable(**quest, completed=False))
             session.commit()
             return day_view(session, body.log_date)
 
@@ -182,18 +214,34 @@ def create_app(db_path=None, today=date.today) -> FastAPI:
             session.commit()
             return day_view(session, day)
 
+    @app.delete("/api/repeats/{repeat_id}")
+    def stop_repeating(repeat_id: int, day: date):
+        """Stop from tomorrow on. Today's copy and all past ones stay."""
+        with Session() as session:
+            row = session.get(RepeatTable, repeat_id)
+            if row is None:
+                raise HTTPException(404, "That quest has already stopped repeating.")
+            copies = session.query(QuestTable).filter_by(repeat_id=repeat_id)
+            copies.filter(QuestTable.log_date > today()).delete()
+            copies.update({"repeat_id": None})
+            session.delete(row)
+            session.commit()
+            return day_view(session, day)
+
     @app.post("/api/day/{day}/quests/copy")
     def copy_quests(day: date):
-        """Bring over the quests of the last day that had any."""
+        """Bring over the one-off quests of the last day that had any.
+        Repeating ones come back by themselves."""
         with Session() as session:
             last: Optional[QuestTable] = (
-                session.query(QuestTable).filter(QuestTable.log_date < day)
+                session.query(QuestTable)
+                .filter(QuestTable.log_date < day, QuestTable.repeat_id.is_(None))
                 .order_by(QuestTable.log_date.desc()).first()
             )
             if last is None:
                 raise HTTPException(404, "There are no earlier quests to copy.")
             existing = {q.title for q in session.query(QuestTable).filter_by(log_date=day)}
-            source = session.query(QuestTable).filter_by(log_date=last.log_date).order_by(QuestTable.id)
+            source = session.query(QuestTable).filter_by(log_date=last.log_date, repeat_id=None).order_by(QuestTable.id)
             for q in source.all():
                 if q.title not in existing:
                     session.add(QuestTable(

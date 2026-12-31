@@ -33,6 +33,7 @@ class Quest(BaseModel):
     stat: Stat
     difficulty: Difficulty = "normal"
     completed: bool = False
+    repeat_id: Optional[int] = None
 
 
 @dataclass

@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 DEFAULT_PATH = Path(__file__).resolve().parent.parent / "life_rpg.db"
@@ -17,4 +17,8 @@ def make_session_factory(path=None):
     path = path or os.environ.get("LIFE_RPG_DB") or DEFAULT_PATH
     engine = create_engine(f"sqlite:///{path}", connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine)
+    # Databases from before repeating quests lack this column.
+    if "repeat_id" not in {c["name"] for c in inspect(engine).get_columns("quests")}:
+        with engine.begin() as connection:
+            connection.execute(text("ALTER TABLE quests ADD COLUMN repeat_id INTEGER"))
     return sessionmaker(bind=engine)

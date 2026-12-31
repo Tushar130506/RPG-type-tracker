@@ -68,9 +68,21 @@
                 <option value="very_hard">Very hard</option>
               </select>
             </label>
+            <label class="wide">Repeat
+              <select id="quest-repeat">
+                <option value="never">Just this once</option>
+                <option value="daily">Every day</option>
+                <option value="days">On chosen days</option>
+              </select>
+            </label>
+            <fieldset class="wide days" id="quest-days" hidden><legend>Repeat on</legend></fieldset>
             <button class="primary">Add quest</button>
             <button type="button" id="copy-quests">Copy last quests</button>
           </form>
+          <details id="repeats">
+            <summary></summary>
+            <ul class="quests" id="repeat-list"></ul>
+          </details>
         </div>
 
         <form class="window" id="log-form">
