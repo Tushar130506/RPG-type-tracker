@@ -1,168 +1,90 @@
-📘 life_rpg — Personal Life RPG Engine (WIP)
+# Life RPG
 
-A fully local, privacy-first life simulation engine that models your real habits, tasks, journaling, and trends as an RPG progression system.
+A private life tracker that plays like a retro pixel game. Write what you did in
+plain words, and it becomes XP, levels, streaks and honest reports. Everything
+runs and stays on your computer.
 
-This project turns daily actions into XP, updates long-term stats, detects patterns, and generates realistic weekly & monthly reports — without motivational fluff or inflated numbers.
+## Start it
 
-🚀 Core Systems Implemented
-🧠 Daily Pipeline (complete skeleton)
+Needs Python 3.11 or newer.
 
-Ingest daily logs
+```bash
+pip install -r requirements.txt
+```
 
-Segment raw text into atomic events
+```bash
+python run.py
+```
 
-Match events (task, finance, mental, lifestyle)
+It opens at http://localhost:8000. Use `--port 9000` if that port is taken.
 
-Run placeholder agents
+## What it does
 
-Compute XP
+- **Log**: write "went to the gym, studied for 2 hours, didn't cook". As you type
+  you see how each part is read. Things you skipped or only plan to do earn nothing.
+- **Quests**: plan tasks for today or any day ahead, tick them off, or copy the
+  last set. They can repeat every day or on chosen weekdays; a repeat you miss
+  counts as unfinished in reports. Writing about a quest you completed doesn't pay twice.
+- **World map**: the ground is your last 12 weeks. Taller ground is more XP, a flag
+  means every quest was done. Click a day to open it.
+- **Reports**: weekly and monthly, with comparisons, patterns and adjustments.
+- **Levels, ranks and trophies**: your character's gear changes with rank.
 
-Apply anti-spam + diminishing returns
+## Rules
 
-Apply streak logic + consistency multipliers
+| Rule | How it works |
+|---|---|
+| Effort | Strength and intelligence actions are worth 3, the other stats 2 |
+| Difficulty | x0.8 to x1.6. Quests set their own; logged actions go by duration (under 20 min, under 90 min, under 3 h, longer) |
+| Consistency | x1.0, x1.2 at a 2-day streak, x1.35 at 3, x1.5 at 5 |
+| Streaks | Survive one missed day in a row, not two. Only active days are counted |
+| Repeats | Each further action for the same stat that day is worth 15% less, down to 40% |
+| Daily cap | XP over 18 in one stat counts 60%, with a maximum of 25 |
+| Weekly cap | A day over 1.8 times your usual active day loses 30% of the excess |
+| Stats | Start at 50 and show current form. After 3 idle days they slip 0.3 a day, never below 20 |
+| Levels | Count lifetime XP and never fall. Level n to n+1 costs n x 25 XP |
 
-Apply daily & weekly XP caps
+Spending and moods are recognised and noted, but never scored. Private notes are
+stored and never read by the engine.
 
-Save daily snapshots (placeholder)
+## Your data
 
-📝 Segmentation Engine (v1)
+Everything is in one file, `life_rpg.db`, in this folder. Copy it to back up.
+Set `LIFE_RPG_DB` to keep it somewhere else. The app only answers to this computer
+and makes no outside requests.
 
-Deterministic rule-based segmentation:
+Only your logs and quests are stored. XP, stats and trophies are recalculated from
+them, so you can fix an old day at any time. It also means that changing a rule
+changes past results.
 
-Cleans noisy text
+## Code
 
-Splits events using linguistic cues
+| Path | What it holds |
+|---|---|
+| `core/segmentation.py` | Splits the log into single actions |
+| `core/event_matching.py` | Recognises them. Add your own words to `ACTIVITIES` |
+| `core/xp_engine.py`, `core/state.py` | XP, streaks, caps, decay |
+| `core/pipeline.py` | One day from text to XP, and the replay of all days |
+| `core/progression.py`, `core/reports.py` | Levels, trophies, reports |
+| `app/` | FastAPI server and the pixel interface (no build step) |
 
-Merges small fragments
+```bash
+pip install -r requirements-dev.txt
+```
 
-Produces clean, atomic actions
+```bash
+python -m pytest
+```
 
-🎯 Event Matching Engine (v1)
+## Philosophy
 
-Maps segmented text into:
+Consistency over intensity. Patterns over feelings. Data over motivation. No
+inflated XP, no judgment, no spam rewards.
 
-task_event (strength / intelligence / lifestyle)
+## Ideas for later
 
-mental_event
+- Mood trends and spending totals
+- Smarter reading of logs with a local language model
 
-finance_event
-
-ignore_event
-
-Keyword-based for now — upgradeable to LLM later.
-
-⚔ XP Engine (v1)
-
-Real RPG-style XP system:
-
-Effort scoring
-
-Difficulty multipliers
-
-Streak & consistency multipliers
-
-Repetition-based diminishing returns
-
-Per-event XP
-
-Per-stat XP aggregation
-
-🔥 Anti-Spam Mechanics
-
-Diminishing returns on repeated tasks
-
-Category repetition counters per day
-
-📈 Streak System
-
-Per-category streak counters
-
-Last-active-day tracking
-
-Consistency multipliers: 1.0 → 1.2 → 1.35 → 1.5
-
-Reset on inactivity
-
-🛡 XP Caps (balanced progression)
-
-Soft cap after 18 XP (extra × 0.6)
-
-Hard cap at 25 XP/day/stat
-
-Weekly soft caps (XP > weekly_avg × 1.8 → −30%)
-
-
-
-📅 Roadmap
-Next Up
-
-SQLite integration (daily logs, snapshots, XP events)
-
-Persistent streak + XP history
-
-Mental health analysis v1
-
-Finance event analysis v1
-
-Anti-farming engine v2
-
-Weekly & monthly report generator
-
-Planned + optional task system
-
-FastAPI backend
-
-Local UI / desktop app
-
-Future
-
-LLM-based segmentation
-
-Smart classification agent
-
-Natural language reporting
-
-Visualization dashboard
-
-Local vector search for patterns
-
-💡 Philosophy
-
-This is not a habit tracker.
-This is not a dopamine app.
-
-This is a life telemetry engine, designed like a strategy game:
-
-No toxic positivity
-
-No inflated XP
-
-No judgment
-
-No spam rewards
-
-No shortcuts
-
-Consistency > intensity.
-Patterns > feelings.
-Data > motivation.
-
-🛠 Tech Stack
-
-Python 3.11
-
-SQLite (local persistence)
-
-SQLAlchemy (ORM)
-
-FastAPI (future API)
-
-Local desktop UI (later)
-
-🧪 Running the pipeline (dev mode)
-python test_pipeline.py
-
-🔒 Privacy
-
-Everything runs locally only.
-No cloud, no analytics, no external calls.
+Fonts: Pixelify Sans, Silkscreen and Press Start 2P, under the SIL Open Font License
+(see `app/static/fonts`).

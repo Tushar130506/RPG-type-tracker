@@ -1,59 +1,39 @@
 import re
 from typing import List
 
+from core.event_matching import EventMatcher
+
 
 class SegmentationAgent:
+    """Splits free text into small fragments, one action each. Rule-based."""
 
-    @staticmethod
-    def segment(text: str) -> List[str]:
-        """
-        Deterministic segmentation pipeline.
-        Converts messy human text into clean atomic events.
-        """
+    # Commas and full stops inside numbers (1,200 or 2.5) are not boundaries.
+    BOUNDARY = re.compile(
+        r"[!?;\n]+|(?<!\d)[.,]|[.,](?!\d)|\b(?:and then|and|but|then)\b"
+    )
+    FEELING_WORDS = {"felt", "feel", "am", "was", "got", "became"}
 
+    @classmethod
+    def segment(cls, text: str) -> List[str]:
         if not text:
             return []
 
-        # Normalize spacing
-        text = text.strip().lower()
+        text = text.lower().replace("\u2019", "'").replace("\r", "\n")
+        parts = [p.strip(" \t-*\u2022") for p in cls.BOUNDARY.split(text)]
 
-        # Replace newlines with spaces
-        text = text.replace("\n", " ")
-
-        # Insert periods for soft boundaries
-        text = re.sub(r"(,|\band\b|\bbut\b)", ".", text)
-
-        # Hard split on punctuation
-        raw_parts = re.split(r"[.!?]", text)
-
-        # Cleanup each segment
-        segments = []
-        for part in raw_parts:
-            clean = part.strip()
-
-            # Skip empty fragments
-            if not clean:
+        merged: List[str] = []
+        for part in parts:
+            if not part:
                 continue
-
-            # Skip standalone garbage words
-            if clean in {"and", "but", "then"}:
-                continue
-
-            segments.append(clean)
-
-        # Merge extremely short fragments into previous ones
-               # Merge extremely short fragments only when they are not meaningful events
-        merged = []
-        feeling_keywords = {"felt", "feel", "am", "was", "got", "became"}
-
-        for seg in segments:
-            words = seg.split()
-
-            # If segment is short AND seems meaningless → merge
-            if len(words) <= 2 and not any(w in feeling_keywords for w in words) and merged:
-                merged[-1] = merged[-1] + " " + seg
+            # A tiny fragment belongs to the one before it, unless it means
+            # something on its own ("gym, study" is two actions).
+            standalone = (
+                len(part.split()) > 2
+                or cls.FEELING_WORDS & set(part.split())
+                or EventMatcher.is_meaningful(part)
+            )
+            if merged and not standalone:
+                merged[-1] += " " + part
             else:
-                merged.append(seg)
-
-
+                merged.append(part)
         return merged

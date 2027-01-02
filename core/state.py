@@ -1,165 +1,91 @@
-from datetime import date, timedelta
-from typing import Dict, Any
+from datetime import date
+from typing import Dict, Iterable, List
+
+from core.models import STATS
 
 
 class StateManager:
+    """The character's running state, advanced one calendar day at a time."""
 
-    def __init__(self):
+    START_STAT = 50.0
+    STAT_FLOOR = 20.0
+    STAT_GAIN = 0.10        # stat points per XP at 50; shrinks towards 100
 
-        # Weekly XP history per category
-        self.weekly_xp = {
-            "strength": [],
-            "intelligence": [],
-            "lifestyle": [],
-            "mental_health": [],
-            "financial_health": []
-        }
+    GRACE_DAYS = 3          # idle days before a stat starts to slip
+    DECAY_PER_DAY = 0.3
+    REST_DAYS = 1           # missed days in a row that a streak survives
+    COMEBACK_DAYS = 14
 
-        self.stats = {
-            "strength": 50,
-            "intelligence": 50,
-            "lifestyle": 50,
-            "mental_health": 50,
-            "financial_health": 50,
-        }
+    def __init__(self, start_date: date):
+        self.start_date = start_date
+        self.stats = {s: self.START_STAT for s in STATS}
+        self.streak_count = {s: 0 for s in STATS}
+        self.last_active_day = {s: None for s in STATS}
+        self.weekly_xp: Dict[str, List[float]] = {s: [] for s in STATS}
 
-        # streaks per category
-        self.streak_count = {
-            "strength": 0,
-            "intelligence": 0,
-            "lifestyle": 0,
-        }
+    # --- Streaks ---------------------------------------------------------
 
-        # repetition counts reset every day
-        self.repetition_count = {
-            "strength": 0,
-            "intelligence": 0,
-            "lifestyle": 0,
-        }
+    def update_streaks(self, active: Iterable[str], day: date, finished=True) -> List[str]:
+        """Advance streaks. Returns stats picked up again after a long break.
+        `finished` is False for today: a day still in progress breaks nothing."""
+        comebacks = []
+        for stat in STATS:
+            last = self.last_active_day[stat]
+            missed = (day - last).days - 1 if last else 0
+            if stat in active:
+                if last and missed <= self.REST_DAYS:
+                    self.streak_count[stat] += 1
+                else:
+                    self.streak_count[stat] = 1
+                if missed >= self.COMEBACK_DAYS:
+                    comebacks.append(stat)
+                self.last_active_day[stat] = day
+            elif last and missed + (1 if finished else 0) > self.REST_DAYS:
+                self.streak_count[stat] = 0
+        return comebacks
 
-        # Last active day per category
-        self.last_active_day = {
-            "strength": None,
-            "intelligence": None,
-            "lifestyle": None,
-        }
-    # -----------------------------------------------------
-    # Store daily XP for weekly averaging
-    # -----------------------------------------------------
-    def record_daily_xp(self, stat, amount):
-        
-        xp_list = self.weekly_xp[stat]
-        xp_list.append(amount)
-
-        # Limit to last 7 days
-        if len(xp_list) > 7:
-            xp_list.pop(0)
-    
-    # -----------------------------------------------------
-    # Enforces:
-       # - Hard cap: max 25 XP per stat per day
-       # - Soft cap after 18 XP (extra * 0.6)
-    # -----------------------------------------------------
-
-    def apply_daily_caps(self, xp_per_stat):
-        capped = {}
-
-        for stat, amount in xp_per_stat.items():
-
-            if amount <= 18:
-                capped[stat] = amount
-            else:
-                extra = amount - 18
-                capped_amount = 18 + (extra * 0.6)
-                capped_amount = min(capped_amount, 25)
-                capped[stat] = round(capped_amount, 2)
-        return capped
-    # -----------------------------------------------------
-    # If XP > (weekly_avg * 1.8), reduce excess by 30%.
-    # -----------------------------------------------------
-
-    def apply_weekly_caps(self, daily_xp):
-
-        adjusted = {}
-
-        for stat, amount in daily_xp.items():
-
-            xp_list = self.weekly_xp[stat]
-            
-            if len(xp_list) == 0:
-                adjusted[stat] = amount
-                continue
-
-            weekly_avg = sum(xp_list) / len(xp_list)
-            threshold = weekly_avg * 1.8
-
-            if amount > threshold:
-                excess = amount - threshold
-                reduced = amount - (excess * 0.30)
-                adjusted[stat] = round(reduced, 2)
-            else:
-                adjusted[stat] = amount
-
-        return adjusted
-
-    # -----------------------------------------------------
-    # Consistency multiplier based on streak count
-    # -----------------------------------------------------
-    def get_consistency_multiplier(self, category):
-        streak = self.streak_count.get(category, 0)
-
-        if streak == 0:
-            return 1.0
-        if streak == 1:
-            return 1.2
-        if 2 <= streak <= 4:
-            return 1.35
+    def get_consistency_multiplier(self, stat: str) -> float:
+        streak = self.streak_count[stat]
         if streak >= 5:
             return 1.5
-
+        if streak >= 3:
+            return 1.35
+        if streak == 2:
+            return 1.2
         return 1.0
 
-    # -----------------------------------------------------
-    # Update streaks after daily tasks
-    # -----------------------------------------------------
-    def update_streaks(self, categories_done_today, today_date):
-        for category in self.streak_count.keys():
+    # --- Caps ------------------------------------------------------------
 
-            # If user performed the category today
-            if category in categories_done_today:
+    def apply_daily_caps(self, xp: Dict[str, float]) -> Dict[str, float]:
+        """Over 18 XP in a stat counts 60%, and 25 a day is the limit."""
+        return {
+            s: round(min(18 + (v - 18) * 0.6, 25) if v > 18 else v, 2)
+            for s, v in xp.items()
+        }
 
-                last = self.last_active_day[category]
+    def apply_weekly_caps(self, xp: Dict[str, float]) -> Dict[str, float]:
+        """A day far above the past week's usual (1.8 times) loses 30% of the
+        excess. Only active days set the usual, and it takes three of them."""
+        adjusted = {}
+        for stat, amount in xp.items():
+            active = [v for v in self.weekly_xp[stat] if v > 0]
+            if len(active) >= 3:
+                threshold = sum(active) / len(active) * 1.8
+                if amount > threshold:
+                    amount -= (amount - threshold) * 0.30
+            adjusted[stat] = round(amount, 2)
+        return adjusted
 
-                # Continue streak if last active yesterday
-                if last == today_date - timedelta(days=1):
-                    self.streak_count[category] += 1
-                else:
-                    self.streak_count[category] = 1  # new streak
+    # --- Stats -----------------------------------------------------------
 
-                self.last_active_day[category] = today_date
-
-            else:
-                # Streak broken
-                self.streak_count[category] = 0
-
-    # -----------------------------------------------------
-    # Repetition tracking
-    # -----------------------------------------------------
-    def update_repetition(self, events):
-        for e in events:
-            if e["type"] == "task_event":
-                cat = e["category"]
-                self.repetition_count[cat] += 1
-
-    def reset_repetition(self):
-        for k in self.repetition_count:
-            self.repetition_count[k] = 0
-
-    # -----------------------------------------------------
-    # Placeholder update/snapshot (DB later)
-    # -----------------------------------------------------
-    def update_from_day(self, xp_results):
-        print("XP Results Applied:", xp_results)
-
-    def save_snapshot(self, log_date: date, xp_final: Dict[str, Any]):
-        print(f"Snapshot saved for {log_date}")
+    def apply_xp(self, xp: Dict[str, float], day: date, finished=True):
+        for stat, amount in xp.items():
+            if amount > 0:
+                headroom = (100 - self.stats[stat]) / 50
+                self.stats[stat] += amount * self.STAT_GAIN * headroom
+            elif finished:
+                last = self.last_active_day[stat]
+                idle = (day - last).days if last else (day - self.start_date).days + 1
+                if idle > self.GRACE_DAYS:
+                    self.stats[stat] = max(self.STAT_FLOOR, self.stats[stat] - self.DECAY_PER_DAY)
+            self.weekly_xp[stat] = (self.weekly_xp[stat] + [amount])[-7:]
